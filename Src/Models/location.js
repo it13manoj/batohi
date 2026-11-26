@@ -38,6 +38,11 @@ const Location = sequelize.define("Location", {
         allowNull: true
     },
 
+    state_id: {
+        type: DataTypes.INTEGER,
+        allowNull: true
+    },
+
     country: {
         type: DataTypes.STRING,
         allowNull: true,

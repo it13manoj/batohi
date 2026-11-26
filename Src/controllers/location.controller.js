@@ -44,6 +44,10 @@ exports.create = async (req, res) => {
       address: req.body.address || null,
       city: req.body.city || null,
       state: req.body.state || null,
+      state_id:
+        req.body.state_id !== undefined && req.body.state_id !== ""
+          ? parseInt(req.body.state_id, 10)
+          : null,
       country: req.body.country || "India",
       pincode: req.body.pincode || null,
       latitude:
@@ -220,6 +224,12 @@ exports.update = async (req, res) => {
     if (req.body.address !== undefined) updateData.address = req.body.address;
     if (req.body.city !== undefined) updateData.city = req.body.city;
     if (req.body.state !== undefined) updateData.state = req.body.state;
+    if (req.body.state_id !== undefined) {
+      updateData.state_id =
+        req.body.state_id === null || req.body.state_id === ""
+          ? null
+          : parseInt(req.body.state_id, 10);
+    }
     if (req.body.country !== undefined) updateData.country = req.body.country;
     if (req.body.pincode !== undefined) updateData.pincode = req.body.pincode;
     if (req.body.latitude !== undefined) {
@@ -338,11 +348,106 @@ exports.delete = async (req, res) => {
   }
 };
 
+// Get Areas / Locations by State (supports numeric state_id or state name)
+exports.getByState = async (req, res) => {
+  try {
+    const stateParam = req.params.state || req.params.stateId || req.query.state || req.query.state_id;
+    if (!stateParam) {
+      return res.status(400).json({
+        success: false,
+        message: "State parameter is required",
+      });
+    }
+
+    const { status } = req.query;
+    const isNumeric = /^\d+$/.test(String(stateParam).trim());
+    const whereCondition = {
+      ...(isNumeric
+        ? {
+            [Op.or]: [
+              { state_id: parseInt(stateParam, 10) },
+              { state: String(stateParam).trim() },
+            ],
+          }
+        : {
+            state: { [Op.like]: `%${String(stateParam).trim()}%` },
+          }),
+    };
+
+    if (status && status !== "all") {
+      whereCondition.status = normalizeStatus(status);
+    }
+
+    const locations = await Location.findAll({
+      where: whereCondition,
+      order: [["id", "DESC"]],
+    });
+
+    return res.status(200).json({
+      success: true,
+      message: "State service areas fetched successfully",
+      count: locations.length,
+      data: locations,
+    });
+  } catch (error) {
+    return res.status(500).json({
+      success: false,
+      message: "Failed to fetch service areas by state",
+      error: error.message,
+    });
+  }
+};
+
+// Get Areas / Locations by City
+exports.getByCity = async (req, res) => {
+  try {
+    const cityParam = req.params.city || req.query.city;
+    if (!cityParam) {
+      return res.status(400).json({
+        success: false,
+        message: "City parameter is required",
+      });
+    }
+
+    const locations = await Location.findAll({
+      where: { city: { [Op.like]: `%${String(cityParam).trim()}%` } },
+      order: [["id", "DESC"]],
+    });
+
+    return res.status(200).json({
+      success: true,
+      message: "City service areas fetched successfully",
+      count: locations.length,
+      data: locations,
+    });
+  } catch (error) {
+    return res.status(500).json({
+      success: false,
+      message: "Failed to fetch service areas by city",
+      error: error.message,
+    });
+  }
+};
+
 // Check if coordinates / city / pincode fall inside an active service area
 exports.checkServiceability = async (req, res) => {
   try {
-    const lat = req.query.latitude ?? req.query.lat ?? req.body?.latitude ?? req.body?.lat;
-    const lng = req.query.longitude ?? req.query.lng ?? req.body?.longitude ?? req.body?.lng;
+    const lat =
+      req.query.latitude ??
+      req.query.lat ??
+      req.query.fromLat ??
+      req.body?.latitude ??
+      req.body?.lat ??
+      req.body?.fromLat ??
+      req.body?.pickupLat;
+    const lng =
+      req.query.longitude ??
+      req.query.lng ??
+      req.query.fromLng ??
+      req.body?.longitude ??
+      req.body?.lng ??
+      req.body?.fromLng ??
+      req.body?.pickupLng;
     const city = req.query.city ?? req.body?.city;
     const pincode = req.query.pincode ?? req.body?.pincode;
 

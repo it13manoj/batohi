@@ -115,6 +115,10 @@ router.delete("/locations/:id", optionalAuth, locationController.delete);
 // 17. Service Areas (alias for frontend serviceArea.service.js)
 router.get("/service-areas", optionalAuth, locationController.getAll);
 router.get("/service-areas/active", optionalAuth, locationController.getActive);
+router.get("/service-areas/state/:state", optionalAuth, locationController.getByState);
+router.get("/service-areas/city/:city", optionalAuth, locationController.getByCity);
+router.get("/service-areas/check", optionalAuth, locationController.checkServiceability);
+router.post("/service-areas/check", optionalAuth, locationController.checkServiceability);
 router.get("/service-areas/check-serviceability", optionalAuth, locationController.checkServiceability);
 router.post("/service-areas/check-serviceability", optionalAuth, locationController.checkServiceability);
 router.get("/service-areas/:id", optionalAuth, locationController.getById);
