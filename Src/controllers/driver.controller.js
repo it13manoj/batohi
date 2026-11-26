@@ -559,6 +559,41 @@ exports.acceptRide = async (req, res) => {
     booking.status = "accepted";
     await booking.save();
 
+    // 3. Record initial live tracking point on acceptance so map shows driver immediately
+    try {
+      const { LiveTracking } = require("../Models/index");
+      const driverUser = await User.findByPk(driverId, {
+        attributes: ["id", "latitude", "longitude"],
+      });
+      const initLat =
+        req.body?.latitude !== undefined
+          ? parseFloat(req.body.latitude)
+          : driverUser?.latitude
+            ? parseFloat(driverUser.latitude)
+            : null;
+      const initLng =
+        req.body?.longitude !== undefined
+          ? parseFloat(req.body.longitude)
+          : driverUser?.longitude
+            ? parseFloat(driverUser.longitude)
+            : null;
+
+      if (initLat !== null && initLng !== null) {
+        await LiveTracking.create({
+          booking_id: booking.id,
+          driver_id: driverId,
+          user_id: booking.user_id,
+          current_latitude: initLat,
+          current_longitude: initLng,
+          pickup_status: "driver_assigned",
+          is_active: true,
+          recorded_at: new Date(),
+        });
+      }
+    } catch (trackErr) {
+      console.warn("Accept ride live tracking warning:", trackErr.message);
+    }
+
     const rider = await User.findByPk(booking.user_id);
     if (rider && rider.device_token) {
       await sendPushNotification(rider.device_token, {
@@ -662,13 +697,48 @@ exports.completeRide = async (req, res) => {
     booking.status = "completed";
     await booking.save();
 
-    // Deactivate live tracking
+    // Deactivate live tracking while preserving historical route points
     try {
       const { LiveTracking } = require("../Models/index");
+      const driverUser = await User.findByPk(driverId, {
+        attributes: ["id", "latitude", "longitude"],
+      });
+      const finalLat =
+        req.body?.latitude !== undefined
+          ? parseFloat(req.body.latitude)
+          : driverUser?.latitude
+            ? parseFloat(driverUser.latitude)
+            : booking.latitude_to
+              ? parseFloat(booking.latitude_to)
+              : null;
+      const finalLng =
+        req.body?.longitude !== undefined
+          ? parseFloat(req.body.longitude)
+          : driverUser?.longitude
+            ? parseFloat(driverUser.longitude)
+            : booking.longitude_to
+              ? parseFloat(booking.longitude_to)
+              : null;
+
       await LiveTracking.update(
-        { is_active: false, pickup_status: "completed" },
+        { is_active: false },
         { where: { booking_id: bookingId } },
       );
+
+      if (finalLat !== null && finalLng !== null) {
+        await LiveTracking.create({
+          booking_id: booking.id,
+          driver_id: driverId,
+          user_id: booking.user_id,
+          current_latitude: finalLat,
+          current_longitude: finalLng,
+          distance_remaining_km: 0,
+          estimated_arrival_minutes: 0,
+          pickup_status: "completed",
+          is_active: false,
+          recorded_at: new Date(),
+        });
+      }
     } catch (trackErr) {
       console.warn("Live tracking deactivate warning:", trackErr.message);
     }
@@ -809,17 +879,58 @@ exports.bookedStatus = async (req, res) => {
     }
 
     let latestTracking = null;
+    let routeHistory = [];
     try {
       const { LiveTracking } = require("../Models/index");
-      latestTracking = await LiveTracking.findOne({
-        where: { booking_id: Number(id), is_active: true },
-        order: [["recorded_at", "DESC"]],
+      routeHistory = await LiveTracking.findAll({
+        where: { booking_id: Number(id) },
+        attributes: [
+          "id",
+          "current_latitude",
+          "current_longitude",
+          "heading",
+          "speed",
+          "distance_remaining_km",
+          "estimated_arrival_minutes",
+          "pickup_status",
+          "is_active",
+          "recorded_at",
+        ],
+        order: [
+          ["recorded_at", "ASC"],
+          ["id", "ASC"],
+        ],
       });
+      if (routeHistory.length > 0) {
+        latestTracking = routeHistory[routeHistory.length - 1];
+      }
     } catch (e) {}
+
+    const driverLat = latestTracking
+      ? parseFloat(latestTracking.current_latitude)
+      : response.driver?.latitude
+        ? parseFloat(response.driver.latitude)
+        : null;
+    const driverLng = latestTracking
+      ? parseFloat(latestTracking.current_longitude)
+      : response.driver?.longitude
+        ? parseFloat(response.driver.longitude)
+        : null;
 
     return res.status(200).json({
       success: true,
-      data: { ...response.toJSON(), liveTracking: latestTracking },
+      data: {
+        ...response.toJSON(),
+        liveTracking: latestTracking,
+        current_location: {
+          latitude: driverLat,
+          longitude: driverLng,
+          heading: latestTracking?.heading ?? null,
+          speed: latestTracking?.speed ?? null,
+          recorded_at: latestTracking?.recorded_at ?? null,
+        },
+        route_history: routeHistory,
+      },
     });
   } catch (error) {
     console.error("Error in bookedStatus:", error);
@@ -941,16 +1052,36 @@ exports.startRide = async (req, res) => {
       });
     }
 
-    // 4. Create initial live tracking record
+    // 4. Create initial live tracking record using body coords, driver's latest User coords, or pickup coords
     try {
       const { LiveTracking } = require("../Models/index");
-      if (req.user && req.user.latitude && req.user.longitude) {
+      const driverUser = await User.findByPk(req.user.id, {
+        attributes: ["id", "latitude", "longitude"],
+      });
+      const startLat =
+        req.body?.latitude !== undefined
+          ? parseFloat(req.body.latitude)
+          : driverUser?.latitude
+            ? parseFloat(driverUser.latitude)
+            : booking?.latitude_from
+              ? parseFloat(booking.latitude_from)
+              : null;
+      const startLng =
+        req.body?.longitude !== undefined
+          ? parseFloat(req.body.longitude)
+          : driverUser?.longitude
+            ? parseFloat(driverUser.longitude)
+            : booking?.longitude_from
+              ? parseFloat(booking.longitude_from)
+              : null;
+
+      if (startLat !== null && startLng !== null) {
         await LiveTracking.create({
           booking_id: booking_id,
           driver_id: req.user.id,
           user_id: booking ? booking.user_id : null,
-          current_latitude: parseFloat(req.user.latitude) || 0,
-          current_longitude: parseFloat(req.user.longitude) || 0,
+          current_latitude: startLat,
+          current_longitude: startLng,
           pickup_status: "pickup_confirmed",
           is_active: true,
           recorded_at: new Date(),
@@ -980,22 +1111,25 @@ exports.startRide = async (req, res) => {
 
 exports.bothLocation = async (req, res) => {
   try {
+    const { booking_id } = req.query;
+    const whereCondition = {
+      status: { [Op.in]: ["accepted", "confirmed"] },
+      [Op.or]: [{ driver_id: req.user.id }, { user_id: req.user.id }],
+      ...(booking_id ? { id: Number(booking_id) } : {}),
+    };
+
     const response = await Booked.findOne({
-      where: {
-        status: "accepted",
-        driver_id: req.user.id,
-      },
+      where: whereCondition,
+      order: [["id", "DESC"]],
       include: [
         {
           model: User,
           as: "rider",
-          // Explicitly fetch ONLY coordinates
           attributes: ["id", "latitude", "longitude"],
         },
         {
           model: User,
           as: "driver",
-          // Explicitly fetch ONLY coordinates
           attributes: ["id", "latitude", "longitude"],
         },
       ],
@@ -1008,9 +1142,38 @@ exports.bothLocation = async (req, res) => {
       });
     }
 
+    let routeHistory = [];
+    let latestTracking = null;
+    try {
+      const { LiveTracking } = require("../Models/index");
+      routeHistory = await LiveTracking.findAll({
+        where: { booking_id: response.id },
+        attributes: [
+          "id",
+          "current_latitude",
+          "current_longitude",
+          "heading",
+          "speed",
+          "pickup_status",
+          "recorded_at",
+        ],
+        order: [
+          ["recorded_at", "ASC"],
+          ["id", "ASC"],
+        ],
+      });
+      if (routeHistory.length > 0) {
+        latestTracking = routeHistory[routeHistory.length - 1];
+      }
+    } catch (e) {}
+
     return res.status(200).json({
       success: true,
-      data: response,
+      data: {
+        ...response.toJSON(),
+        liveTracking: latestTracking,
+        route_history: routeHistory,
+      },
     });
   } catch (error) {
     console.error("Error fetching location data:", error);

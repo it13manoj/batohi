@@ -288,14 +288,26 @@ exports.getLiveTracking = async (req, res) => {
             });
         }
 
-        // Get latest location tracking record
-        const latestTracking = await LiveTracking.findOne({
-            where: {
-                booking_id: bookingId,
-                is_active: true
-            },
-            order: [["recorded_at", "DESC"]]
+        // Get latest location tracking record & full route history
+        const routeHistory = await LiveTracking.findAll({
+            where: { booking_id: bookingId },
+            attributes: [
+                "id",
+                "current_latitude",
+                "current_longitude",
+                "heading",
+                "speed",
+                "accuracy",
+                "distance_remaining_km",
+                "estimated_arrival_minutes",
+                "pickup_status",
+                "is_active",
+                "recorded_at"
+            ],
+            order: [["recorded_at", "ASC"], ["id", "ASC"]]
         });
+
+        const latestTracking = routeHistory.length > 0 ? routeHistory[routeHistory.length - 1] : null;
 
         // Current coordinates (prefer latest tracking point, fallback to driver's user coordinates)
         const currentLat = latestTracking
@@ -371,8 +383,10 @@ exports.getLiveTracking = async (req, res) => {
                 trip_progress: {
                     distance_remaining_km: distanceRemainingKm,
                     estimated_arrival_minutes: estimatedArrivalMinutes,
-                    pickup_status: latestTracking ? latestTracking.pickup_status : "pickup_confirmed"
+                    pickup_status: latestTracking ? latestTracking.pickup_status : (booking.status === "accepted" ? "driver_assigned" : "pickup_confirmed")
                 },
+                total_points: routeHistory.length,
+                route_history: routeHistory,
                 rider: booking.rider,
                 driver: booking.driver,
                 vehicle: vehicleDetails
@@ -404,24 +418,61 @@ exports.getTrackingHistory = async (req, res) => {
             });
         }
 
-        const history = await LiveTracking.findAll({
-            where: { booking_id: bookingId },
-            attributes: [
-                "id",
-                "current_latitude",
-                "current_longitude",
-                "heading",
-                "speed",
-                "pickup_status",
-                "recorded_at"
-            ],
-            order: [["recorded_at", "ASC"]]
-        });
+        const [booking, history] = await Promise.all([
+            Booked.findByPk(bookingId, {
+                include: [
+                    { model: User, as: "rider", attributes: ["id", "username", "mobile_no"] },
+                    { model: User, as: "driver", attributes: ["id", "username", "mobile_no"] }
+                ]
+            }),
+            LiveTracking.findAll({
+                where: { booking_id: bookingId },
+                attributes: [
+                    "id",
+                    "booking_id",
+                    "driver_id",
+                    "user_id",
+                    "current_latitude",
+                    "current_longitude",
+                    "heading",
+                    "speed",
+                    "accuracy",
+                    "distance_remaining_km",
+                    "estimated_arrival_minutes",
+                    "pickup_status",
+                    "recorded_at"
+                ],
+                order: [["recorded_at", "ASC"], ["id", "ASC"]]
+            })
+        ]);
+
+        // Calculate actual route distance traveled across recorded breadcrumbs
+        let totalDistanceTraveledKm = 0;
+        for (let i = 1; i < history.length; i++) {
+            totalDistanceTraveledKm += calculateDistanceKm(
+                parseFloat(history[i - 1].current_latitude),
+                parseFloat(history[i - 1].current_longitude),
+                parseFloat(history[i].current_latitude),
+                parseFloat(history[i].current_longitude)
+            );
+        }
+
+        const polyline = history.map((pt) => ({
+            lat: parseFloat(pt.current_latitude),
+            lng: parseFloat(pt.current_longitude),
+            heading: pt.heading !== null ? parseFloat(pt.heading) : null,
+            speed: pt.speed !== null ? parseFloat(pt.speed) : null,
+            pickup_status: pt.pickup_status,
+            recorded_at: pt.recorded_at
+        }));
 
         return res.status(200).json({
             success: true,
             count: history.length,
             booking_id: bookingId,
+            total_distance_traveled_km: parseFloat(totalDistanceTraveledKm.toFixed(2)),
+            booking: booking || null,
+            polyline,
             data: history
         });
 
@@ -437,11 +488,11 @@ exports.getTrackingHistory = async (req, res) => {
 
 /**
  * 5. Complete Live Tracking
- * Marks tracking as completed when destination is reached.
+ * Marks tracking as completed when destination is reached while preserving historical route statuses.
  */
 exports.completeRideTracking = async (req, res) => {
     try {
-        const { booking_id } = req.body;
+        const { booking_id, latitude, longitude } = req.body;
 
         if (!booking_id) {
             return res.status(400).json({
@@ -450,16 +501,29 @@ exports.completeRideTracking = async (req, res) => {
             });
         }
 
-        // Deactivate active tracking points
+        const booking = await Booked.findByPk(booking_id);
+
+        // Deactivate active tracking points without overwriting historical breadcrumb statuses
         await LiveTracking.update(
-            {
-                is_active: false,
-                pickup_status: "completed"
-            },
-            {
-                where: { booking_id: booking_id }
-            }
+            { is_active: false },
+            { where: { booking_id: booking_id } }
         );
+
+        // Optionally record final completion coordinate
+        if (booking && latitude !== undefined && longitude !== undefined) {
+            await LiveTracking.create({
+                booking_id: booking.id,
+                driver_id: booking.driver_id || (req.user && req.user.id),
+                user_id: booking.user_id,
+                current_latitude: parseFloat(latitude),
+                current_longitude: parseFloat(longitude),
+                distance_remaining_km: 0,
+                estimated_arrival_minutes: 0,
+                pickup_status: "completed",
+                is_active: false,
+                recorded_at: new Date()
+            });
+        }
 
         // Update booking status to completed
         await Booked.update(

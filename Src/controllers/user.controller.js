@@ -1,7 +1,7 @@
 const bcrypt = require("bcrypt");
 const fs = require("fs");
 const path = require("path");
-const { User, Customer, Role, Driver, Vehicle, VehicleType, OTP, DriverSubscription } = require("../Models/index");
+const { User, Customer, Role, Driver, Vehicle, VehicleType, OTP, DriverSubscription, Booked, LiveTracking } = require("../Models/index");
 const { where, Sequelize, Op } = require("sequelize");
 const jwt = require("jsonwebtoken");
 const sendResponse = require("../Utils/reponse");
@@ -600,19 +600,36 @@ exports.Delete = exports.destroy;
 
 exports.updateLocation = async (req, res) => {
   try {
-    const { latitude, longitude } = req.body;
+    const {
+      latitude,
+      longitude,
+      lat,
+      lng,
+      booking_id,
+      heading,
+      speed,
+      accuracy,
+      altitude,
+      battery_percentage,
+    } = req.body;
+    const rawLat = latitude !== undefined ? latitude : lat;
+    const rawLng = longitude !== undefined ? longitude : lng;
     const userId = req.user.id; // Extracted from JWT middleware
 
     // Basic coordinate validation
-    if (latitude === undefined || longitude === undefined) {
+    if (rawLat === undefined || rawLng === undefined) {
       return sendResponse(res, 400, "Latitude and longitude are required");
     }
 
-    const updatedRows = await User.update(
+    const parsedLat = parseFloat(rawLat);
+    const parsedLng = parseFloat(rawLng);
+    const now = new Date();
+
+    const [updatedRows] = await User.update(
       {
-        latitude: parseFloat(latitude),
-        longitude: parseFloat(longitude),
-        last_located_at: new Date(),
+        latitude: parsedLat,
+        longitude: parsedLng,
+        last_located_at: now,
       },
       {
         where: { id: userId },
@@ -620,13 +637,68 @@ exports.updateLocation = async (req, res) => {
     );
 
     if (updatedRows === 0) {
-      return sendResponse(res, 301, "User not found");
+      const existingUser = await User.findByPk(userId);
+      if (!existingUser) {
+        return sendResponse(res, 301, "User not found");
+      }
+    }
+
+    // Automatically record breadcrumb in live_trackings if this user has an active ride
+    let trackingRecorded = false;
+    let activeBookingId = booking_id || null;
+    try {
+      const bookingWhere = booking_id
+        ? { id: booking_id, status: { [Op.in]: ["accepted", "confirmed"] } }
+        : { driver_id: userId, status: { [Op.in]: ["accepted", "confirmed"] } };
+
+      const activeBooking = await Booked.findOne({
+        where: bookingWhere,
+        order: [["id", "DESC"]],
+      });
+
+      if (activeBooking) {
+        activeBookingId = activeBooking.id;
+        let remainingKm = null;
+        let etaMinutes = null;
+        if (activeBooking.latitude_to && activeBooking.longitude_to) {
+          remainingKm = calculateHaversineDistance(
+            parsedLat,
+            parsedLng,
+            parseFloat(activeBooking.latitude_to),
+            parseFloat(activeBooking.longitude_to),
+          );
+          etaMinutes = Math.max(1, Math.ceil((remainingKm / 30) * 60));
+        }
+
+        await LiveTracking.create({
+          booking_id: activeBooking.id,
+          driver_id: activeBooking.driver_id || userId,
+          user_id: activeBooking.user_id,
+          current_latitude: parsedLat,
+          current_longitude: parsedLng,
+          heading: heading !== undefined ? parseFloat(heading) : null,
+          speed: speed !== undefined ? parseFloat(speed) : null,
+          accuracy: accuracy !== undefined ? parseFloat(accuracy) : null,
+          altitude: altitude !== undefined ? parseFloat(altitude) : null,
+          distance_remaining_km: remainingKm,
+          estimated_arrival_minutes: etaMinutes,
+          pickup_status: activeBooking.status === "accepted" ? "driver_assigned" : "in_transit",
+          is_active: true,
+          battery_percentage: battery_percentage !== undefined ? parseInt(battery_percentage) : null,
+          recorded_at: now,
+        });
+        trackingRecorded = true;
+      }
+    } catch (trackErr) {
+      console.warn("Auto LiveTracking insert warning:", trackErr.message);
     }
 
     return sendResponse(res, 200, "Location updated successfully", {
-      latitude,
-      longitude,
-      last_located_at: new Date(),
+      latitude: parsedLat,
+      longitude: parsedLng,
+      last_located_at: now,
+      booking_id: activeBookingId,
+      tracking_recorded: trackingRecorded,
     });
   } catch (error) {
     console.error("Update Location Error:", error);
