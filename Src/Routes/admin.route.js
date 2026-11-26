@@ -116,6 +116,8 @@ router.delete("/locations/:id", optionalAuth, locationController.delete);
 router.get("/service-areas", optionalAuth, locationController.getAll);
 router.get("/service-areas/active", optionalAuth, locationController.getActive);
 router.get("/service-areas/state/:state", optionalAuth, locationController.getByState);
+router.put("/service-areas/state/:state", optionalAuth, locationController.updateByState);
+router.patch("/service-areas/state/:state", optionalAuth, locationController.updateByState);
 router.get("/service-areas/city/:city", optionalAuth, locationController.getByCity);
 router.get("/service-areas/check", optionalAuth, locationController.checkServiceability);
 router.post("/service-areas/check", optionalAuth, locationController.checkServiceability);

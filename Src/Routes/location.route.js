@@ -11,6 +11,8 @@ Route.post("/", locationController.create);
 Route.get("/find", locationController.getAll);
 Route.get("/active", locationController.getActive);
 Route.get("/state/:state", locationController.getByState);
+Route.put("/state/:state", locationController.updateByState);
+Route.patch("/state/:state", locationController.updateByState);
 Route.get("/city/:city", locationController.getByCity);
 Route.get("/check", locationController.checkServiceability);
 Route.post("/check", locationController.checkServiceability);

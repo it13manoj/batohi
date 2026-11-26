@@ -398,6 +398,99 @@ exports.getByState = async (req, res) => {
   }
 };
 
+// Update or Upsert Service Area(s) by State (supports PUT/PATCH /service-areas/state/:state)
+exports.updateByState = async (req, res) => {
+  try {
+    const stateParam = req.params.state || req.params.stateId || req.body?.state_id || req.body?.state;
+    if (!stateParam) {
+      return res.status(400).json({
+        success: false,
+        message: "State parameter is required",
+      });
+    }
+
+    const isNumeric = /^\d+$/.test(String(stateParam).trim());
+    const whereCondition = isNumeric
+      ? {
+          [Op.or]: [
+            { state_id: parseInt(stateParam, 10) },
+            { state: String(stateParam).trim() },
+          ],
+        }
+      : {
+          state: { [Op.like]: `%${String(stateParam).trim()}%` },
+        };
+
+    const rawStatus =
+      req.body?.status !== undefined
+        ? req.body.status
+        : req.body?.is_active !== undefined
+          ? req.body.is_active
+          : req.body?.isActive;
+
+    const updateData = {};
+    if (rawStatus !== undefined) updateData.status = normalizeStatus(rawStatus, "active");
+    if (req.body?.location_name || req.body?.area_name || req.body?.name) {
+      updateData.location_name = String(
+        req.body.location_name || req.body.area_name || req.body.name,
+      ).trim();
+    }
+    if (req.body?.state !== undefined) updateData.state = req.body.state;
+    if (req.body?.city !== undefined) updateData.city = req.body.city;
+    if (req.body?.address !== undefined) updateData.address = req.body.address;
+    if (req.body?.pincode !== undefined) updateData.pincode = req.body.pincode;
+    if (req.body?.radius_km !== undefined) updateData.radius_km = parseFloat(req.body.radius_km);
+    if (req.body?.latitude !== undefined) updateData.latitude = parseFloat(req.body.latitude);
+    if (req.body?.longitude !== undefined) updateData.longitude = parseFloat(req.body.longitude);
+
+    const existing = await Location.findAll({ where: whereCondition });
+
+    if (existing.length > 0) {
+      if (Object.keys(updateData).length > 0) {
+        await Location.update(updateData, { where: whereCondition });
+      }
+      const updated = await Location.findAll({ where: whereCondition, order: [["id", "DESC"]] });
+      return res.status(200).json({
+        success: true,
+        message: "State service areas updated successfully",
+        count: updated.length,
+        data: updated,
+      });
+    }
+
+    // Create initial service area entry for this state if none exists yet
+    const created = await Location.create({
+      location_name:
+        updateData.location_name ||
+        req.body?.state ||
+        (isNumeric ? `State ${stateParam}` : String(stateParam).trim()),
+      state: req.body?.state || (isNumeric ? null : String(stateParam).trim()),
+      state_id: isNumeric ? parseInt(stateParam, 10) : req.body?.state_id || null,
+      city: updateData.city || null,
+      address: updateData.address || null,
+      pincode: updateData.pincode || null,
+      latitude: updateData.latitude ?? null,
+      longitude: updateData.longitude ?? null,
+      radius_km: updateData.radius_km ?? 10,
+      country: req.body?.country || "India",
+      status: updateData.status || "active",
+    });
+
+    return res.status(200).json({
+      success: true,
+      message: "State service area created and updated successfully",
+      count: 1,
+      data: [created],
+    });
+  } catch (error) {
+    return res.status(500).json({
+      success: false,
+      message: "Failed to update service areas by state",
+      error: error.message,
+    });
+  }
+};
+
 // Get Areas / Locations by City
 exports.getByCity = async (req, res) => {
   try {
