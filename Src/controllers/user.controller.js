@@ -650,7 +650,7 @@ const calculateHaversineDistance = (lat1, lon1, lat2, lon2) => {
 
 exports.findNearestDrivers = async (req, res) => {
   try {
-    const { fromLat, fromLng, toLat, toLng, vehicleType, radius = 5 } = req.query;
+    const { fromLat, fromLng, toLat, toLng, vehicleType, radius = 10 } = req.query;
 
     if (!fromLat || !fromLng) {
       return res.status(400).json({
@@ -663,56 +663,76 @@ exports.findNearestDrivers = async (req, res) => {
     const pickupLng = parseFloat(fromLng);
     const dropLat = toLat ? parseFloat(toLat) : null;
     const dropLng = toLng ? parseFloat(toLng) : null;
-    const searchRadius = parseFloat(radius);
+    const searchRadius = parseFloat(radius) || 10;
 
     let tripDistanceKm = 0;
     if (dropLat && dropLng) {
       tripDistanceKm = calculateHaversineDistance(pickupLat, pickupLng, dropLat, dropLng);
     }
 
-    // STEP 1: Get user IDs of drivers with active subscriptions
+    // Normalize vehicleType filter (handle "cab" <-> "car" and VehicleType name vs category)
+    const rawType = vehicleType ? String(vehicleType).trim() : "";
+    const lowerType = rawType.toLowerCase();
+    const categoryCandidates = lowerType
+      ? lowerType === "cab" || lowerType === "car"
+        ? ["car", "cab"]
+        : [lowerType]
+      : [];
+
+    // STEP 1: Get user IDs of drivers with active subscriptions (if any exist)
+    const subscriptionWhere = { status: "active" };
+    if (categoryCandidates.length > 0 && ["bike", "auto", "car", "cab"].includes(lowerType)) {
+      subscriptionWhere.vehicleCategory = {
+        [Op.in]: categoryCandidates.map((c) => (c === "cab" ? "car" : c)),
+      };
+    }
+
     const activeSubscribers = await DriverSubscription.findAll({
       attributes: ["vehicleCategory"],
-      where: { 
-        status: "active",
-        ...(vehicleType ? { vehicleCategory: vehicleType } : {})
-      },
+      where: subscriptionWhere,
       include: [
         {
           model: Driver,
-          as: "subscriptionDriver", // Make sure this alias matches DriverSubscription -> Driver
+          as: "subscriptionDriver",
           attributes: ["user_id"],
-        }
-      ]
+        },
+      ],
     });
 
-    // Extract user_ids with active subscriptions
     const activeUserIds = activeSubscribers
-      .map(sub => sub.subscriptionDriver?.user_id)
+      .map((sub) => sub.subscriptionDriver?.user_id)
       .filter(Boolean);
 
-    // If no driver has an active subscription, return early
-    if (activeUserIds.length === 0) {
-      return res.status(200).json({ success: true, count: 0, data: [] });
-    }
-
-    // Distance formula
+    // Distance formula clamped to [-1, 1] so identical coordinates never produce NaN/NULL in MySQL acos()
     const driverDistanceFormula = Sequelize.literal(`
       (6371 * acos(
-        cos(radians(${pickupLat})) 
-        * cos(radians(\`user\`.\`latitude\`)) 
-        * cos(radians(\`user\`.\`longitude\`) - radians(${pickupLng})) 
-        + sin(radians(${pickupLat})) 
-        * sin(radians(\`user\`.\`latitude\`))
+        LEAST(1.0, GREATEST(-1.0,
+          cos(radians(${pickupLat}))
+          * cos(radians(\`user\`.\`latitude\`))
+          * cos(radians(\`user\`.\`longitude\`) - radians(${pickupLng}))
+          + sin(radians(${pickupLat}))
+          * sin(radians(\`user\`.\`latitude\`))
+        ))
       ))
     `);
 
-    // STEP 2: Find active drivers matching the subscribed user_ids
+    // Build VehicleType filter matching either vehicle_category or name
+    const vehicleTypeWhere = { status: "active" };
+    if (rawType) {
+      vehicleTypeWhere[Op.or] = [
+        { vehicle_category: { [Op.in]: categoryCandidates } },
+        { name: { [Op.like]: `%${rawType}%` } },
+      ];
+    }
+
+    // STEP 2: Find active drivers nearby (prioritizing subscribed drivers if subscriptions exist)
+    const driverWhere = {
+      status: "active",
+      ...(activeUserIds.length > 0 ? { user_id: { [Op.in]: activeUserIds } } : {}),
+    };
+
     const drivers = await Driver.findAll({
-      where: { 
-        status: "active",
-        user_id: { [Op.in]: activeUserIds } // Filter by subscribed drivers only
-      },
+      where: driverWhere,
       attributes: {
         include: [[driverDistanceFormula, "distance_km"]],
       },
@@ -730,16 +750,15 @@ exports.findNearestDrivers = async (req, res) => {
         {
           model: Vehicle,
           as: "vehicle",
-          where: { status: "active" }, // Active vehicle required
+          where: {
+            status: { [Op.in]: ["active", "Active", "Available", "available"] },
+          },
           required: true,
           include: [
             {
               model: VehicleType,
               as: "vehicleType",
-              where: {
-                status: "active",
-                ...(vehicleType ? { vehicle_category: vehicleType } : {}),
-              },
+              where: vehicleTypeWhere,
               required: true,
             },
           ],
@@ -755,8 +774,16 @@ exports.findNearestDrivers = async (req, res) => {
       const driverObj = driver.toJSON();
       const driverToPickupKm = parseFloat(driverObj.distance_km || 0);
 
-      const baseFare = driverObj.vehicle?.vehicleType?.base_price || 30;
-      const ratePerKm = driverObj.vehicle?.vehicleType?.price_per_km || 12;
+      const baseFare = parseFloat(
+        driverObj.vehicle?.vehicleType?.base_fare ??
+          driverObj.vehicle?.vehicleType?.base_price ??
+          30,
+      );
+      const ratePerKm = parseFloat(
+        driverObj.vehicle?.vehicleType?.per_km_rate ??
+          driverObj.vehicle?.vehicleType?.price_per_km ??
+          12,
+      );
 
       const estimatedFare = Math.round(baseFare + tripDistanceKm * ratePerKm);
       const driverEtaMins = Math.ceil((driverToPickupKm / 25) * 60);
@@ -780,7 +807,6 @@ exports.findNearestDrivers = async (req, res) => {
       trip_distance_km: tripDistanceKm,
       data: formattedDrivers,
     });
-
   } catch (error) {
     console.error("Find Nearest Drivers Error:", error);
     return res.status(500).json({
