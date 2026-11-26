@@ -1,5 +1,6 @@
 const express = require("express");
 const adminController = require("../controllers/admin.controller");
+const locationController = require("../controllers/location.controller");
 const authMiddleware = require("../Middleware/auth.middleware");
 
 // Soft auth middleware that extracts user if token exists, but doesn't block if missing in dev
@@ -91,5 +92,24 @@ router.put("/settings", optionalAuth, adminController.updateSettings);
 router.get("/profile", optionalAuth, adminController.getProfile);
 router.put("/profile", optionalAuth, adminController.updateProfile);
 router.put("/change-password", optionalAuth, adminController.changePassword);
+
+// 16. Areas / Locations
+router.get("/areas", optionalAuth, locationController.getAll);
+router.get("/areas/active", optionalAuth, locationController.getActive);
+router.get("/areas/:id", optionalAuth, locationController.getById);
+router.post("/areas", optionalAuth, locationController.create);
+router.put("/areas/:id", optionalAuth, locationController.update);
+router.patch("/areas/:id/status", optionalAuth, locationController.updateStatus);
+router.put("/areas/:id/status", optionalAuth, locationController.updateStatus);
+router.delete("/areas/:id", optionalAuth, locationController.delete);
+
+router.get("/locations", optionalAuth, locationController.getAll);
+router.get("/locations/active", optionalAuth, locationController.getActive);
+router.get("/locations/:id", optionalAuth, locationController.getById);
+router.post("/locations", optionalAuth, locationController.create);
+router.put("/locations/:id", optionalAuth, locationController.update);
+router.patch("/locations/:id/status", optionalAuth, locationController.updateStatus);
+router.put("/locations/:id/status", optionalAuth, locationController.updateStatus);
+router.delete("/locations/:id", optionalAuth, locationController.delete);
 
 module.exports = router;

@@ -13,6 +13,16 @@ const Location = sequelize.define("Location", {
         allowNull: false
     },
 
+    area_code: {
+        type: DataTypes.STRING(50),
+        allowNull: true
+    },
+
+    description: {
+        type: DataTypes.TEXT,
+        allowNull: true
+    },
+
     address: {
         type: DataTypes.STRING,
         allowNull: true
@@ -28,6 +38,12 @@ const Location = sequelize.define("Location", {
         allowNull: true
     },
 
+    country: {
+        type: DataTypes.STRING,
+        allowNull: true,
+        defaultValue: "India"
+    },
+
     pincode: {
         type: DataTypes.STRING,
         allowNull: true
@@ -41,6 +57,12 @@ const Location = sequelize.define("Location", {
     longitude: {
         type: DataTypes.DECIMAL(10, 7),
         allowNull: true
+    },
+
+    radius_km: {
+        type: DataTypes.DECIMAL(6, 2),
+        allowNull: true,
+        defaultValue: 10
     },
 
     status: {

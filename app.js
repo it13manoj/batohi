@@ -80,6 +80,10 @@ app.use("/api/v1/review", reviewRoute);
 app.use("/api/v1/trip", tripRoute);
 app.use("/api/v1/notification", notificationRoute);
 app.use("/api/v1/locatiion", locationRoute);
+app.use("/api/v1/location", locationRoute);
+app.use("/api/v1/locations", locationRoute);
+app.use("/api/v1/area", locationRoute);
+app.use("/api/v1/areas", locationRoute);
 app.use("/api/v1/live-tracking", liveTrackingRoute);
 app.use("/api-docs", swaggerUi.serve, swaggerUi.setup(swaggerSpec));
 

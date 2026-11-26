@@ -21,6 +21,7 @@ const Setting = require("./setting");
 const Booked = require("./booked");
 const OTP = require("./otp");
 const LiveTracking = require("./liveTracking");
+const Location = require("./location");
 
 // ================= USER ASSOCIATIONS =================
 
@@ -225,6 +226,7 @@ module.exports = {
   Booked,
   OTP,
   LiveTracking,
+  Location,
   DriverVehicle,
   Trip,
   SubscriptionPlan,
