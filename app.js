@@ -84,6 +84,8 @@ app.use("/api/v1/location", locationRoute);
 app.use("/api/v1/locations", locationRoute);
 app.use("/api/v1/area", locationRoute);
 app.use("/api/v1/areas", locationRoute);
+app.use("/api/v1/service-area", locationRoute);
+app.use("/api/v1/service-areas", locationRoute);
 app.use("/api/v1/live-tracking", liveTrackingRoute);
 app.use("/api-docs", swaggerUi.serve, swaggerUi.setup(swaggerSpec));
 

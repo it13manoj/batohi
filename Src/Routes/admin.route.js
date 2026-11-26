@@ -112,4 +112,17 @@ router.patch("/locations/:id/status", optionalAuth, locationController.updateSta
 router.put("/locations/:id/status", optionalAuth, locationController.updateStatus);
 router.delete("/locations/:id", optionalAuth, locationController.delete);
 
+// 17. Service Areas (alias for frontend serviceArea.service.js)
+router.get("/service-areas", optionalAuth, locationController.getAll);
+router.get("/service-areas/active", optionalAuth, locationController.getActive);
+router.get("/service-areas/check-serviceability", optionalAuth, locationController.checkServiceability);
+router.post("/service-areas/check-serviceability", optionalAuth, locationController.checkServiceability);
+router.get("/service-areas/:id", optionalAuth, locationController.getById);
+router.post("/service-areas", optionalAuth, locationController.create);
+router.put("/service-areas/:id", optionalAuth, locationController.update);
+router.patch("/service-areas/:id", optionalAuth, locationController.update);
+router.patch("/service-areas/:id/status", optionalAuth, locationController.updateStatus);
+router.put("/service-areas/:id/status", optionalAuth, locationController.updateStatus);
+router.delete("/service-areas/:id", optionalAuth, locationController.delete);
+
 module.exports = router;
