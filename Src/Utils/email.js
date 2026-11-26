@@ -1,7 +1,11 @@
+const dns = require("dns");
+dns.setDefaultResultOrder("ipv4first"); // Force Node to use IPv4 DNS resolution
 
 const nodemailer = require("nodemailer");
 const path = require("path");
 const fs = require("fs");
+
+require("dotenv").config({ path: path.resolve(process.cwd(), ".env") });
 
 const { registrationTemplate, otpTemplate } = require("./email.template");
 
@@ -26,7 +30,6 @@ const sendViaBrevoApi = async ({ to, subject, html, senderName, logoPath }) => {
     throw new Error("BREVO_API_KEY is not configured");
   }
 
-  let finalHtml = html;
   const payload = {
     sender: {
       name: senderName,
@@ -34,7 +37,7 @@ const sendViaBrevoApi = async ({ to, subject, html, senderName, logoPath }) => {
     },
     to: [{ email: to }],
     subject,
-    htmlContent: finalHtml,
+    htmlContent: html,
   };
 
   if (logoPath) {
